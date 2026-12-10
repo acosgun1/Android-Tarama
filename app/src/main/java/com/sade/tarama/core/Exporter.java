@@ -55,6 +55,12 @@ public final class Exporter {
                 case Feature.POINT:
                     point(b, "NOKTA", xm(s, ft.pts[0]), ym(s, ft.pts[1]));
                     break;
+                case Feature.DIST: {
+                    double[] ca = ft.a.circle(), cb = ft.b.circle();
+                    if (ca == null || cb == null) break;
+                    line(b, "MESAFE", xm(s, ca[0]), ym(s, ca[1]), xm(s, cb[0]), ym(s, cb[1]));
+                    break;
+                }
             }
         }
         g(b, 0, "ENDSEC");
@@ -107,6 +113,14 @@ public final class Exporter {
                     b.append("<circle cx=\"").append(f(s.mm(ft.pts[0]))).append("\" cy=\"").append(f(s.mm(ft.pts[1])))
                             .append("\" r=\"0.3\" fill=\"#ff0000\" stroke=\"none\"/>\n");
                     break;
+                case Feature.DIST: {
+                    double[] ca = ft.a.circle(), cb = ft.b.circle();
+                    if (ca == null || cb == null) break;
+                    b.append("<line x1=\"").append(f(s.mm(ca[0]))).append("\" y1=\"").append(f(s.mm(ca[1])))
+                            .append("\" x2=\"").append(f(s.mm(cb[0]))).append("\" y2=\"").append(f(s.mm(cb[1])))
+                            .append("\" stroke=\"#00aa00\" stroke-dasharray=\"1 1\"/>\n");
+                    break;
+                }
             }
         }
         b.append("</g>\n</svg>\n");
@@ -123,7 +137,12 @@ public final class Exporter {
             }
             case Feature.HOLE: {
                 double[] c = ft.circle();
-                return c == null ? "?" : "Ø" + f2(s.mm(2 * c[2]));
+                return "D" + s.holeNumber(ft) + " " + (c == null ? "?" : "Ø" + f2(s.mm(2 * c[2])));
+            }
+            case Feature.DIST: {
+                double len = ft.lengthPx();
+                if (Double.isNaN(len)) return "?";
+                return "D" + s.holeNumber(ft.a) + "–D" + s.holeNumber(ft.b) + " " + f2(s.mm(len)) + " mm";
             }
             case Feature.LINE:
                 return f2(s.mm(ft.lengthPx())) + " mm";
@@ -148,23 +167,32 @@ public final class Exporter {
         b.append(String.format(Locale.US, "Resim: %.1f × %.1f mm\n", s.mm(s.imgW), s.mm(s.imgH)));
 
         List<double[]> holes = new ArrayList<>();
+        List<Integer> nums = new ArrayList<>();
         for (Feature ft : s.features) {
             double[] c = ft.circle();
-            if (c != null) holes.add(c);
+            if (c != null) { holes.add(c); nums.add(s.holeNumber(ft)); }
+        }
+        boolean anyDist = false;
+        for (Feature ft : s.features) {
+            if (ft.type != Feature.DIST || Double.isNaN(ft.lengthPx())) continue;
+            if (!anyDist) b.append("\nSeçilen mesafeler (merkezden merkeze):\n");
+            anyDist = true;
+            b.append(String.format(Locale.US, "D%d–D%d: %.2f mm\n", s.holeNumber(ft.a), s.holeNumber(ft.b),
+                    s.mm(ft.lengthPx())));
         }
         if (!holes.isEmpty()) {
             b.append("\nDelikler (merkez, sol-alt köşeye göre mm):\n");
             for (int i = 0; i < holes.size(); i++) {
                 double[] c = holes.get(i);
-                b.append(String.format(Locale.US, "D%d: Ø%.2f  x=%.2f  y=%.2f\n", i + 1,
+                b.append(String.format(Locale.US, "D%d: Ø%.2f  x=%.2f  y=%.2f\n", nums.get(i),
                         s.mm(2 * c[2]), xm(s, c[0]), ym(s, c[1])));
             }
             if (holes.size() >= 2 && holes.size() <= 8) {
-                b.append("\nMerkezler arası mesafe:\n");
+                b.append("\nTüm merkezler arası mesafeler:\n");
                 for (int i = 0; i < holes.size(); i++)
                     for (int j = i + 1; j < holes.size(); j++) {
                         double[] a = holes.get(i), c = holes.get(j);
-                        b.append(String.format(Locale.US, "D%d–D%d: %.2f mm\n", i + 1, j + 1,
+                        b.append(String.format(Locale.US, "D%d–D%d: %.2f mm\n", nums.get(i), nums.get(j),
                                 s.mm(Geo.dist(a[0], a[1], c[0], c[1]))));
                     }
             }

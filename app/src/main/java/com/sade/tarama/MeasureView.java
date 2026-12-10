@@ -3,6 +3,7 @@ package com.sade.tarama;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.DashPathEffect;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 
@@ -22,16 +23,19 @@ public class MeasureView extends ZoomImageView {
     private Listener listener;
     private int tool = -1;
     private Feature pending;
+    private Feature distFirst; // Mesafe aracında seçilen ilk delik
 
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint textBg = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint dash = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     static final int C_SCALE = Color.rgb(255, 152, 0);
     static final int C_HOLE = Color.rgb(0, 229, 255);
     static final int C_LINE = Color.rgb(68, 138, 255);
     static final int C_POINT = Color.rgb(255, 64, 129);
+    static final int C_DIST = Color.rgb(118, 255, 3);
 
     public MeasureView(Context c) {
         super(c);
@@ -42,9 +46,14 @@ public class MeasureView extends ZoomImageView {
         text.setTextSize(13 * dp);
         text.setColor(Color.WHITE);
         textBg.setColor(Color.argb(170, 0, 0, 0));
+        dash.setStyle(Paint.Style.STROKE);
+        dash.setStrokeWidth(2f * dp);
+        dash.setColor(C_DIST);
+        dash.setPathEffect(new DashPathEffect(new float[]{8 * dp, 5 * dp}, 0));
     }
 
-    public void setSession(Session s) { session = s; pending = null; invalidate(); }
+    public void setSession(Session s) { session = s; pending = null; distFirst = null; invalidate(); }
+    public Feature getDistFirst() { return distFirst; }
     public void setListener(Listener l) { listener = l; }
     public int getTool() { return tool; }
     public Feature getPending() { return pending; }
@@ -54,6 +63,7 @@ public class MeasureView extends ZoomImageView {
             session.features.remove(pending);
             pending = null;
         }
+        distFirst = null;
         tool = t;
         changed();
     }
@@ -61,14 +71,16 @@ public class MeasureView extends ZoomImageView {
     /** Son eklenen noktayı (tamamlanmamış öğe varsa) ya da son öğeyi siler. */
     public void undo() {
         if (session == null) return;
-        if (pending != null) {
+        if (distFirst != null) {
+            distFirst = null;
+        } else if (pending != null) {
             pending.n--;
             if (pending.n <= 0) {
                 session.features.remove(pending);
                 pending = null;
             }
         } else if (!session.features.isEmpty()) {
-            session.features.remove(session.features.size() - 1);
+            session.remove(session.features.get(session.features.size() - 1));
         }
         changed();
     }
@@ -126,6 +138,10 @@ public class MeasureView extends ZoomImageView {
     @Override
     protected void onTapImage(float x, float y) {
         if (session == null || tool < 0) return;
+        if (tool == Feature.DIST) {
+            tapDist(x, y);
+            return;
+        }
         if (pending == null) {
             pending = new Feature(tool);
             session.features.add(pending);
@@ -139,12 +155,57 @@ public class MeasureView extends ZoomImageView {
         changed();
     }
 
+    /** Dokunulan yere en yakın deliği seçer; iki delik seçilince mesafe eklenir. */
+    private void tapDist(float x, float y) {
+        Feature best = null;
+        double bestD = Double.MAX_VALUE;
+        double minR = 40 * dp / currentScale();
+        for (Feature f : session.features) {
+            double[] c = f.circle();
+            if (c == null) continue;
+            double d = Math.hypot(c[0] - x, c[1] - y);
+            if (d <= Math.max(c[2] * 1.3, minR) && d < bestD) { bestD = d; best = f; }
+        }
+        if (best == null) return;
+        if (distFirst == null) {
+            distFirst = best;
+        } else if (best == distFirst) {
+            distFirst = null;
+        } else {
+            if (!session.hasDist(distFirst, best)) {
+                Feature d = Feature.dist(distFirst, best);
+                session.features.add(d);
+                if (listener != null) listener.onFeatureCompleted(d);
+            }
+            distFirst = null;
+        }
+        changed();
+    }
+
+    private void drawLabel(Canvas c, String lab, float lx, float ly) {
+        if (lab.isEmpty()) return;
+        float tw = text.measureText(lab);
+        float pad = 3 * dp;
+        float tx = lx - tw / 2, ty = ly - 6 * dp;
+        c.drawRect(tx - pad, ty + text.ascent() - pad, tx + tw + pad, ty + text.descent() + pad, textBg);
+        c.drawText(lab, tx, ty, text);
+    }
+
     // ---- çizim ----
     @Override
     protected void drawOverlay(Canvas c, Matrix m) {
         if (session == null) return;
         float r = 12 * dp;
         for (Feature f : session.features) {
+            if (f.type == Feature.DIST) {
+                double[] ca = f.a.circle(), cb = f.b.circle();
+                if (ca == null || cb == null) continue;
+                float[] q = {(float) ca[0], (float) ca[1], (float) cb[0], (float) cb[1]};
+                m.mapPoints(q);
+                c.drawLine(q[0], q[1], q[2], q[3], dash);
+                drawLabel(c, Exporter.label(f, session), (q[0] + q[2]) / 2, (q[1] + q[3]) / 2);
+                continue;
+            }
             int col;
             switch (f.type) {
                 case Feature.SCALE: col = C_SCALE; break;
@@ -181,13 +242,19 @@ public class MeasureView extends ZoomImageView {
             }
             for (int i = 0; i < f.n; i++) c.drawCircle(p[2 * i], p[2 * i + 1], r, ring);
 
-            String lab = Exporter.label(f, session);
-            if (!lab.isEmpty()) {
-                float tw = text.measureText(lab);
-                float pad = 3 * dp;
-                float tx = lx - tw / 2, ty = ly - 6 * dp;
-                c.drawRect(tx - pad, ty + text.ascent() - pad, tx + tw + pad, ty + text.descent() + pad, textBg);
-                c.drawText(lab, tx, ty, text);
+            drawLabel(c, Exporter.label(f, session), lx, ly);
+        }
+        if (distFirst != null) {
+            double[] cc = distFirst.circle();
+            if (cc != null) {
+                float[] q = {(float) cc[0], (float) cc[1]};
+                m.mapPoints(q);
+                float rr = m.mapRadius((float) cc[2]) + 6 * dp;
+                dash.setPathEffect(null);
+                dash.setStrokeWidth(3f * dp);
+                c.drawCircle(q[0], q[1], rr, dash);
+                dash.setStrokeWidth(2f * dp);
+                dash.setPathEffect(new DashPathEffect(new float[]{8 * dp, 5 * dp}, 0));
             }
         }
     }

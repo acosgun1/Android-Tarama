@@ -5,15 +5,16 @@ Kağıt üzerine konan bir parçanın fotoğrafını, flatbed tarayıcıda taran
 ## Kullanım
 
 1. **Fotoğraf çek / galeriden seç.** Parça kağıdın ortasında, kağıdın 4 köşesi görünür olmalı. Telefonu tam tepeden ve yüksekten tut; 0.5x geniş açı lensi kullanma.
-2. **Köşeler:** 4 turuncu halkayı kağıdın köşelerine sürükle (büyüteç çıkar). Kağıt ölçüsünü seç (A4, A5, A3, Letter, özel). *Düzelt* ile perspektif düzeltilir; kağıdın yatay/dikey olduğu otomatik anlaşılır.
+2. **Köşeler:** 4 turuncu halkayı kağıdın köşelerine sürükle (büyüteç çıkar). İstersen **Otomatik bul** ile köşeleri uygulama bulsun (zemin kağıttan koyu olmalı), sonra ince ayar yap. Kağıt ölçüsünü seç (A4, A5, A3, Letter, özel). *Düzelt* ile perspektif düzeltilir; kağıdın yatay/dikey olduğu otomatik anlaşılır.
 3. **İşaretleme:**
    - **Ölçek:** kumpasla ölçtüğün iki noktaya (ör. iki delik merkezi) dokun, gerçek mm değerini gir. Bu, parçanın yüksekliğinden gelen paralaks hatasını düzeltir. Dik yönde ikinci bir ölçek girersen aradaki fark kontrol olarak gösterilir.
    - **Delik:** deliğin kenarında 3 noktaya dokun → çap ve merkez.
+   - **Mesafe:** iki deliğe dokun → merkezleri arası mesafe ekranda, özette ve DXF'te (MESAFE katmanı).
    - **Çizgi / Nokta:** ek referanslar.
    - Tüm noktalar sürüklenerek ince ayarlanabilir. *Geri al* son noktayı/öğeyi siler.
 4. **Kaydet:** `İndirilenler/Tarama/` klasörüne yazılır:
    - `tarama_….png` – düzeltilmiş resim, çözünürlük (DPI) bilgisi gömülü
-   - `tarama_….dxf` – mm cinsinden çizim (katmanlar: DELIK, DELIK_MERKEZ, CIZGI, NOKTA, REFERANS, CERCEVE)
+   - `tarama_….dxf` – mm cinsinden çizim (katmanlar: DELIK, DELIK_MERKEZ, MESAFE, CIZGI, NOKTA, REFERANS, CERCEVE)
    - `tarama_….svg` – aynı çizim, SVG
    - Ekranda delik çapları, merkez koordinatları ve merkezler arası mesafeler.
 

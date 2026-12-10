@@ -26,6 +26,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.sade.tarama.core.AutoCorners;
 import com.sade.tarama.core.Exporter;
 import com.sade.tarama.core.Feature;
 import com.sade.tarama.core.Geo;
@@ -265,12 +266,55 @@ public class MainActivity extends Activity {
         Button paper = button("Kağıt: " + paperLabel(), null);
         paper.setOnClickListener(v -> choosePaper(paper));
         row.addView(paper);
+        row.addView(button("Otomatik bul", v -> autoDetect()));
         row.addView(button("Sığdır", v -> cornerView.fit()));
         Button go = button("Düzelt ▶", v -> rectify());
         go.setTypeface(Typeface.DEFAULT_BOLD);
         row.addView(go);
         root.addView(toolbar(row));
         setContentView(root);
+    }
+
+    private void autoDetect() {
+        if (busy || src == null || cornerView == null) return;
+        busy = true;
+        toast("Kağıt aranıyor…");
+        final Bitmap source = src;
+        new Thread(() -> {
+            float[] found = null;
+            try {
+                int w = source.getWidth(), h = source.getHeight();
+                float k = Math.min(1f, 1000f / Math.max(w, h));
+                int sw = Math.max(1, Math.round(w * k)), sh = Math.max(1, Math.round(h * k));
+                Bitmap sm = (sw == w && sh == h) ? source : Bitmap.createScaledBitmap(source, sw, sh, true);
+                int[] px = new int[sw * sh];
+                sm.getPixels(px, 0, sw, 0, 0, sw, sh);
+                if (sm != source) sm.recycle();
+                found = AutoCorners.detect(px, sw, sh);
+                if (found != null) {
+                    float fx = w / (float) sw, fy = h / (float) sh;
+                    for (int i = 0; i < 4; i++) {
+                        found[2 * i] = Math.max(0, Math.min(w, found[2 * i] * fx));
+                        found[2 * i + 1] = Math.max(0, Math.min(h, found[2 * i + 1] * fy));
+                    }
+                }
+            } catch (Throwable e) {
+                found = null;
+            }
+            final float[] ff = found;
+            runOnUiThread(() -> {
+                busy = false;
+                if (ff == null) {
+                    toast("Kağıt bulunamadı. Zemin kağıttan koyu olmalı; köşeleri elle yerleştir.");
+                    return;
+                }
+                if (cornerView != null && screen == SCR_CORNERS) {
+                    cornerView.setCorners(ff);
+                    corners = ff;
+                    toast("Köşeler bulundu, gerekirse ince ayar yap.");
+                }
+            });
+        }).start();
     }
 
     private String paperLabel() {
@@ -402,6 +446,7 @@ public class MainActivity extends Activity {
         row.addView(button("◀ Köşeler", v -> showCorners()));
         addTool(row, "Ölçek", Feature.SCALE);
         addTool(row, "Delik", Feature.HOLE);
+        addTool(row, "Mesafe", Feature.DIST);
         addTool(row, "Çizgi", Feature.LINE);
         addTool(row, "Nokta", Feature.POINT);
         row.addView(button("Geri al", v -> measureView.undo()));
@@ -455,6 +500,12 @@ public class MainActivity extends Activity {
             case Feature.HOLE:
                 s.append("Delik: deliğin kenarında birbirinden uzak 3 noktaya dokun (" + done + "/3)");
                 break;
+            case Feature.DIST: {
+                Feature first = measureView.getDistFirst();
+                if (first == null) s.append("Mesafe: merkezleri arası ölçülecek ilk deliğe dokun");
+                else s.append("Mesafe: D" + session.holeNumber(first) + " seçili, ikinci deliğe dokun");
+                break;
+            }
             case Feature.LINE:
                 s.append("Çizgi: iki uca dokun (" + done + "/2)");
                 break;
@@ -482,7 +533,7 @@ public class MainActivity extends Activity {
                 .setPositiveButton("Tamam", (d, x) -> {
                     double v = parse(e.getText().toString());
                     if (v <= 0) {
-                        session.features.remove(f);
+                        session.remove(f);
                         toast("Geçersiz değer, referans silindi");
                     } else {
                         f.refMm = v;
@@ -491,7 +542,7 @@ public class MainActivity extends Activity {
                     updateInfo();
                 })
                 .setNegativeButton("Vazgeç", (d, x) -> {
-                    session.features.remove(f);
+                    session.remove(f);
                     measureView.invalidate();
                     updateInfo();
                 })

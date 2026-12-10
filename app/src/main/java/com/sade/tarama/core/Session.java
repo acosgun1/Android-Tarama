@@ -46,4 +46,32 @@ public final class Session {
     }
 
     public double mm(double px) { return px / ppmm(); }
+
+    /** Öğeyi ve ona bağlı mesafeleri siler. */
+    public void remove(Feature f) {
+        features.remove(f);
+        for (int i = features.size() - 1; i >= 0; i--) {
+            Feature d = features.get(i);
+            if (d.type == Feature.DIST && (d.a == f || d.b == f)) features.remove(i);
+        }
+    }
+
+    /** Deliğin 1'den başlayan numarası (D1, D2...), delik değilse 0. */
+    public int holeNumber(Feature h) {
+        int k = 0;
+        for (Feature f : features) {
+            if (f.type == Feature.HOLE && f.complete()) {
+                k++;
+                if (f == h) return k;
+            }
+        }
+        return 0;
+    }
+
+    /** İki delik arasında mesafe zaten tanımlı mı? */
+    public boolean hasDist(Feature a, Feature b) {
+        for (Feature f : features)
+            if (f.type == Feature.DIST && ((f.a == a && f.b == b) || (f.a == b && f.b == a))) return true;
+        return false;
+    }
 }

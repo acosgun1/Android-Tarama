@@ -43,6 +43,11 @@ public class CornerView extends ZoomImageView {
 
     public float[] getCorners() { return pts.clone(); }
 
+    public void setCorners(float[] c) {
+        System.arraycopy(c, 0, pts, 0, 8);
+        invalidate();
+    }
+
     @Override protected int handleCount() { return 4; }
     @Override protected float handleX(int i) { return pts[2 * i]; }
     @Override protected float handleY(int i) { return pts[2 * i + 1]; }
