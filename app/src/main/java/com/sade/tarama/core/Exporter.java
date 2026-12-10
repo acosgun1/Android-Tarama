@@ -14,8 +14,8 @@ public final class Exporter {
     private static String f(double v) { return String.format(Locale.US, "%.3f", v); }
     private static String f2(double v) { return String.format(Locale.US, "%.2f", v); }
 
-    private static double xm(Session s, double px) { return s.mm(px); }
-    private static double ym(Session s, double py) { return s.mm(s.imgH - py); } // y yukarı
+    private static double xm(Session s, double px) { return s.mm(px - s.originX); }
+    private static double ym(Session s, double py) { return s.mm(s.originY - py); } // y yukarı
 
     // ---------------- DXF (R12, ASCII) ----------------
     public static String dxf(Session s) {
@@ -28,11 +28,9 @@ public final class Exporter {
         g(b, 0, "SECTION"); g(b, 2, "ENTITIES");
 
         // resim çerçevesi (PNG'yi hizalamak için)
-        double w = s.mm(s.imgW), h = s.mm(s.imgH);
-        line(b, "CERCEVE", 0, 0, w, 0);
-        line(b, "CERCEVE", w, 0, w, h);
-        line(b, "CERCEVE", w, h, 0, h);
-        line(b, "CERCEVE", 0, h, 0, 0);
+        rect(b, "CERCEVE", xm(s, 0), ym(s, s.imgH), xm(s, s.imgW), ym(s, 0));
+        // hizalanmış obje dikdörtgeni; sol-alt köşesi orijin
+        if (s.part != null) rect(b, "PARCA", xm(s, s.part[0]), ym(s, s.part[3]), xm(s, s.part[2]), ym(s, s.part[1]));
 
         for (Feature ft : s.features) {
             if (!ft.complete()) continue;
@@ -78,6 +76,13 @@ public final class Exporter {
         g(b, 11, f(x2)); g(b, 21, f(y2)); g(b, 31, "0.0");
     }
 
+    private static void rect(StringBuilder b, String layer, double x0, double y0, double x1, double y1) {
+        line(b, layer, x0, y0, x1, y0);
+        line(b, layer, x1, y0, x1, y1);
+        line(b, layer, x1, y1, x0, y1);
+        line(b, layer, x0, y1, x0, y0);
+    }
+
     private static void point(StringBuilder b, String layer, double x, double y) {
         g(b, 0, "POINT"); g(b, 8, layer);
         g(b, 10, f(x)); g(b, 20, f(y)); g(b, 30, "0.0");
@@ -93,6 +98,11 @@ public final class Exporter {
         b.append("<g fill=\"none\" stroke-width=\"0.2\">\n");
         b.append("<rect id=\"cerceve\" x=\"0\" y=\"0\" width=\"").append(f(w)).append("\" height=\"").append(f(h))
                 .append("\" stroke=\"#999999\"/>\n");
+        if (s.part != null) {
+            b.append("<rect id=\"parca\" x=\"").append(f(s.mm(s.part[0]))).append("\" y=\"").append(f(s.mm(s.part[1])))
+                    .append("\" width=\"").append(f(s.mm(s.part[2] - s.part[0]))).append("\" height=\"")
+                    .append(f(s.mm(s.part[3] - s.part[1]))).append("\" stroke=\"#000000\"/>\n");
+        }
         for (Feature ft : s.features) {
             if (!ft.complete()) continue;
             switch (ft.type) {
@@ -151,6 +161,12 @@ public final class Exporter {
         }
     }
 
+    /** Obje dikdörtgeninin ölçüsü, ör. "Obje 85.60 × 53.98 mm". */
+    public static String partLabel(Session s) {
+        if (s.part == null) return "";
+        return "Obje " + f2(s.mm(s.part[2] - s.part[0])) + " × " + f2(s.mm(s.part[3] - s.part[1])) + " mm";
+    }
+
     // ---------------- Özet metni ----------------
     public static String summary(Session s) {
         StringBuilder b = new StringBuilder();
@@ -165,6 +181,7 @@ public final class Exporter {
             b.append(String.format(Locale.US, "Kağıda göre düzeltme oranı: %.4f\n", s.nominalPpmm / s.ppmm()));
         }
         b.append(String.format(Locale.US, "Resim: %.1f × %.1f mm\n", s.mm(s.imgW), s.mm(s.imgH)));
+        if (s.part != null) b.append(partLabel(s)).append(" (koordinatların orijini objenin sol-alt köşesi)\n");
 
         List<double[]> holes = new ArrayList<>();
         List<Integer> nums = new ArrayList<>();
@@ -181,7 +198,8 @@ public final class Exporter {
                     s.mm(ft.lengthPx())));
         }
         if (!holes.isEmpty()) {
-            b.append("\nDelikler (merkez, sol-alt köşeye göre mm):\n");
+            b.append(s.part != null ? "\nDelikler (merkez, objenin sol-alt köşesine göre mm):\n"
+                    : "\nDelikler (merkez, resmin sol-alt köşesine göre mm):\n");
             for (int i = 0; i < holes.size(); i++) {
                 double[] c = holes.get(i);
                 b.append(String.format(Locale.US, "D%d: Ø%.2f  x=%.2f  y=%.2f\n", nums.get(i),

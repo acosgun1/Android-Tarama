@@ -196,6 +196,14 @@ public class MeasureView extends ZoomImageView {
     protected void drawOverlay(Canvas c, Matrix m) {
         if (session == null) return;
         float r = 12 * dp;
+        if (session.part != null) {
+            float[] q = {(float) session.part[0], (float) session.part[1], (float) session.part[2], (float) session.part[3]};
+            m.mapPoints(q);
+            dash.setColor(Color.WHITE);
+            c.drawRect(q[0], q[1], q[2], q[3], dash);
+            dash.setColor(C_DIST);
+            drawLabel(c, Exporter.partLabel(session), (q[0] + q[2]) / 2, q[1] - 4 * dp);
+        }
         for (Feature f : session.features) {
             if (f.type == Feature.DIST) {
                 double[] ca = f.a.circle(), cb = f.b.circle();

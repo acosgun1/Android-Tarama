@@ -26,6 +26,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.sade.tarama.core.Align;
 import com.sade.tarama.core.AutoCorners;
 import com.sade.tarama.core.Exporter;
 import com.sade.tarama.core.Feature;
@@ -42,12 +43,17 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final int REQ_CAMERA = 1, REQ_GALLERY = 2;
-    private static final int SCR_HOME = 0, SCR_CORNERS = 1, SCR_MEASURE = 2;
+    private static final int SCR_HOME = 0, SCR_CORNERS = 1, SCR_MEASURE = 2, SCR_ALIGN = 3;
+    private static final double MARGIN_MM = 5; // obje dikdörtgeni çevresinde bırakılan pay
 
     private int screen = SCR_HOME;
     private Uri camUri;
     private Bitmap src, rect;
-    private float[] corners;
+    private Bitmap rectBase;      // 1. aşama sonucu: kağıdı düzeltilmiş resim
+    private double basePpmm;      // kağıttan gelen px/mm
+    private float[] corners;      // kağıt köşeleri (fotoğrafta)
+    private float[] partCorners;  // obje çerçevesi (düzeltilmiş resimde)
+    private Feature partRefW, partRefH;
     private String paperName = "A4";
     private double paperA = 210, paperB = 297;
     private Session session;
@@ -241,6 +247,8 @@ public class MainActivity extends Activity {
                 src = fb;
                 corners = null;
                 rect = null;
+                rectBase = null;
+                partCorners = null;
                 session = null;
                 showCorners();
             });
@@ -413,8 +421,87 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 busy = false;
                 if (fe != null) { toast(fe); return; }
+                rectBase = fo;
+                basePpmm = plan.ppmm;
+                partCorners = null;
+                rect = null;
+                session = null;
+                showAlign();
+            });
+        }).start();
+    }
+
+    // ================= 2. Obje çerçevesi: döndür ve kırp =================
+    private void showAlign() {
+        if (rectBase == null) { showCorners(); return; }
+        screen = SCR_ALIGN;
+        measureView = null;
+        LinearLayout root = column();
+        info = infoBar();
+        info.setText("Objenin etrafına 4 köşeli çerçeve çek: halkaları objenin köşelerine sürükle "
+                + "(yuvarlak köşede kenarların kesiştiği yere). Beyaz kesikli çizgi, oluşacak dikdörtgen. "
+                + "Hizala: obje düz oturur ve çerçeveye kırpılır. İstemezsen Atla.");
+        root.addView(info);
+
+        cornerView = new CornerView(this);
+        cornerView.setImage(rectBase, partCorners, 0.35f);
+        cornerView.setShowFit(true);
+        root.addView(cornerView, weightOne());
+
+        LinearLayout row = new LinearLayout(this);
+        row.addView(button("◀ Kağıt", v -> { partCorners = cornerView.getCorners(); showCorners(); }));
+        row.addView(button("Sığdır", v -> cornerView.fit()));
+        row.addView(button("Atla ▶", v -> skipAlign()));
+        Button go = button("Hizala ▶", v -> doAlign());
+        go.setTypeface(Typeface.DEFAULT_BOLD);
+        row.addView(go);
+        root.addView(toolbar(row));
+        setContentView(root);
+    }
+
+    private void skipAlign() {
+        if (busy) return;
+        partCorners = cornerView.getCorners();
+        rect = rectBase;
+        session = new Session(basePpmm, rect.getWidth(), rect.getHeight());
+        partRefW = partRefH = null;
+        showMeasure();
+    }
+
+    private void doAlign() {
+        if (busy) return;
+        partCorners = cornerView.getCorners();
+        final Align al = Align.compute(partCorners, MARGIN_MM * basePpmm);
+        if (al.outW < 10 || al.outH < 10) { toast("Çerçeve çok küçük"); return; }
+        busy = true;
+        final Bitmap base = rectBase;
+        new Thread(() -> {
+            Bitmap out = null;
+            String err = null;
+            try {
+                out = Bitmap.createBitmap(al.outW, al.outH, Bitmap.Config.ARGB_8888);
+                Canvas c = new Canvas(out);
+                c.drawColor(Color.WHITE);
+                Matrix m = new Matrix();
+                m.setRotate((float) al.angleDeg);
+                m.postTranslate((float) al.tx, (float) al.ty);
+                c.drawBitmap(base, m, new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG));
+            } catch (OutOfMemoryError e) {
+                err = "Bellek yetersiz";
+            } catch (Exception e) {
+                err = "Hizalama başarısız: " + e.getMessage();
+            }
+            final Bitmap fo = out;
+            final String fe = err;
+            runOnUiThread(() -> {
+                busy = false;
+                if (fe != null) { toast(fe); return; }
                 rect = fo;
-                session = new Session(plan.ppmm, fo.getWidth(), fo.getHeight());
+                session = new Session(basePpmm, fo.getWidth(), fo.getHeight());
+                session.setPart(al.partX0, al.partY0, al.partX1, al.partY1);
+                partRefW = partRefH = null;
+                toast(String.format(Locale.US, "%s, döndürme %.1f°, köşe sapması %.2f mm",
+                        Exporter.partLabel(session), al.angleDeg, al.maxDevPx / basePpmm));
                 showMeasure();
             });
         }).start();
@@ -443,7 +530,8 @@ public class MainActivity extends Activity {
 
         toolButtons.clear();
         LinearLayout row = new LinearLayout(this);
-        row.addView(button("◀ Köşeler", v -> showCorners()));
+        row.addView(button("◀ Obje", v -> showAlign()));
+        if (session.part != null) row.addView(button("Obje ölçüsü", v -> askPartSize()));
         addTool(row, "Ölçek", Feature.SCALE);
         addTool(row, "Delik", Feature.HOLE);
         addTool(row, "Mesafe", Feature.DIST);
@@ -549,6 +637,51 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    /** Objenin bilinen gerçek ölçüleri: dikdörtgenin kenarları ölçek referansı olur. */
+    private void askPartSize() {
+        if (session == null || session.part == null) return;
+        double[] p = session.part;
+        double mw = (p[2] - p[0]) / session.nominalPpmm, mh = (p[3] - p[1]) / session.nominalPpmm;
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (20 * dp);
+        l.setPadding(pad, pad / 2, pad, 0);
+        EditText w = numberField(String.format(Locale.US, "Yatay kenar (kağıda göre %.2f)", mw));
+        EditText h = numberField(String.format(Locale.US, "Dikey kenar (kağıda göre %.2f)", mh));
+        if (partRefW != null) w.setText(String.valueOf(partRefW.refMm));
+        if (partRefH != null) h.setText(String.valueOf(partRefH.refMm));
+        l.addView(w);
+        l.addView(h);
+        new AlertDialog.Builder(this)
+                .setTitle("Objenin gerçek ölçüsü (mm)")
+                .setMessage("Kumpasla ölçtüğün kenarları gir; biri boş kalabilir. Bu değerler ölçeği düzeltir.")
+                .setView(l)
+                .setPositiveButton("Tamam", (d, x) -> {
+                    if (partRefW != null) session.remove(partRefW);
+                    if (partRefH != null) session.remove(partRefH);
+                    partRefW = partRefH = null;
+                    double vw = parse(w.getText().toString()), vh = parse(h.getText().toString());
+                    if (vw > 0) {
+                        partRefW = new Feature(Feature.SCALE);
+                        partRefW.add((float) p[0], (float) p[1]);
+                        partRefW.add((float) p[2], (float) p[1]);
+                        partRefW.refMm = vw;
+                        session.features.add(partRefW);
+                    }
+                    if (vh > 0) {
+                        partRefH = new Feature(Feature.SCALE);
+                        partRefH.add((float) p[0], (float) p[1]);
+                        partRefH.add((float) p[0], (float) p[3]);
+                        partRefH.refMm = vh;
+                        session.features.add(partRefH);
+                    }
+                    measureView.invalidate();
+                    updateInfo();
+                })
+                .setNegativeButton("Vazgeç", null)
+                .show();
+    }
+
     // ================= 4. Kaydetme =================
     private void export() {
         if (busy || rect == null || session == null) return;
@@ -622,6 +755,9 @@ public class MainActivity extends Activity {
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
         if (screen == SCR_MEASURE) {
+            showAlign();
+        } else if (screen == SCR_ALIGN) {
+            if (cornerView != null) partCorners = cornerView.getCorners();
             showCorners();
         } else if (screen == SCR_CORNERS) {
             if (cornerView != null) corners = cornerView.getCorners();

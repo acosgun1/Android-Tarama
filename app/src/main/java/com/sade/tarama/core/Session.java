@@ -8,11 +8,23 @@ public final class Session {
     public final double nominalPpmm; // kağıt ölçüsünden gelen px/mm
     public final int imgW, imgH;
     public final List<Feature> features = new ArrayList<>();
+    /** 2. aşamada hizalanan obje dikdörtgeni {x0, y0, x1, y1} (px) ya da null. */
+    public double[] part;
+    /** Çıktılarda (0,0) kabul edilen nokta (px): varsayılan resmin sol-alt köşesi, obje varsa objenin sol-alt köşesi. */
+    public double originX, originY;
 
     public Session(double nominalPpmm, int imgW, int imgH) {
         this.nominalPpmm = nominalPpmm;
         this.imgW = imgW;
         this.imgH = imgH;
+        this.originX = 0;
+        this.originY = imgH;
+    }
+
+    public void setPart(double x0, double y0, double x1, double y1) {
+        part = new double[]{x0, y0, x1, y1};
+        originX = x0;
+        originY = y1;
     }
 
     /** Tamamlanmış ölçek referanslarının her birinin verdiği px/mm. */
